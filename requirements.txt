@@ -12,6 +12,11 @@ Pillow>=10.0
 # Compresión con wavelets (notebook 06)
 PyWavelets>=1.5
 
+# Red neuronal convolucional (notebook 07). En Colab ya vienen instalados.
+torch>=2.2
+torchvision>=0.17
+scikit-learn>=1.4
+
 # Interfaz gráfica (python app.py)
 PySide6>=6.6
 pyqtgraph>=0.13
