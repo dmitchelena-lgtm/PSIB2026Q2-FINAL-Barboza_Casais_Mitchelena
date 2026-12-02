@@ -9,14 +9,15 @@ Tobías Barboza · Martina Casais · Dolores Mitchelena
 
 ## Objetivo
 
-Construir un pipeline de procesamiento de imágenes clásico, **sin aprendizaje automático**, que:
+Construir un pipeline de procesamiento de imágenes que:
 
 1. aísle el cerebro y normalice la intensidad de cortes FLAIR 2D;
 2. segmente las lesiones hiperintensas compatibles con esclerosis múltiple (EM);
 3. extraiga características de cada corte (carga lesional y textura de la sustancia blanca) y las compare entre pacientes con EM y controles;
-4. clasifique los cortes como EM o control con una regla de umbrales;
+4. clasifique los cortes como EM o control con una regla de umbrales, sin aprendizaje automático;
 5. evalúe si la segmentación y la clasificación **sobreviven a la compresión** con pérdida (JPEG y wavelets);
-6. reúna todo en una **interfaz gráfica** que analiza un corte a la vez.
+6. reúna todo en una **interfaz gráfica** que analiza un corte a la vez;
+7. **(entrega final)** clasifique los cortes con una **red neuronal convolucional propia**, entrenada desde cero sobre los cortes preprocesados, la compare con la regla de umbrales y la interprete con **Grad-CAM**.
 
 ## Datos
 
@@ -69,8 +70,10 @@ Correr los notebooks **en orden**, desde la carpeta `Notebooks/`, reiniciando el
 | `04_CARACTERISTICAS` | Medidas por corte, descarte de cortes, estadística EM vs. control, textura | `data/caracteristicas_cortes.csv` | 15–20 min |
 | `05_CLASIFICACION_UMBRALES` | Regla de clasificación por umbrales y su validación | — | < 1 min |
 | `06_COMPRESION` | JPEG y wavelets: calidad de imagen y efecto sobre segmentación y clasificación | `data/compresion_muestra.csv` | 10–20 min |
+| `07_CNN` | Red neuronal convolucional propia: entrenamiento con validación cruzada por grupo, comparación con la regla de umbrales y Grad-CAM | `data/cnn_*` (cortes preprocesados, predicciones, historial) y `data/modelos_cnn/` (pesos) | 20–40 min con GPU; varias horas en CPU |
 
-- El 05 y el 06 leen el CSV que genera el 04. El 06 usa además la regla del 05.
+- El 05 y el 06 leen el CSV que genera el 04. El 06 usa además la regla del 05. El 07 usa el CSV del 04 y las particiones y la regla del 05.
+- **El 07 conviene correrlo en Google Colab con GPU** (*Entorno de ejecución → Cambiar tipo de entorno → GPU T4*). La primera celda clona el repo e instala lo necesario. Los resultados y los pesos quedan en `data/` (que no se sube al repo): para conservarlos, descargarlos de Colab.
 - El 04 y el 06 guardan sus resultados en CSV. Si el CSV ya existe, lo cargan en lugar de recalcular. **Para recalcular desde cero, hay que borrar los CSV de `data/`.**
 - Las celdas largas (extracción del 04, pipeline sobre imágenes comprimidas del 06) no muestran avance hasta terminar: no hay que interrumpirlas.
 
@@ -116,6 +119,7 @@ La interfaz (PySide6 + pyqtgraph) aplica el pipeline completo a **un corte a la 
 │   ├── caracteristicas.py          # medidas por corte, descarte, textura GLCM
 │   ├── clasificacion_umbrales.py   # grupos de paciente, umbrales, regla de decisión, validación
 │   ├── compresion.py               # JPEG, wavelets, PSNR/SSIM, Dice, pipeline sobre imágenes comprimidas
+│   ├── cnn.py                      # red neuronal convolucional propia, entrenamiento, validación cruzada y Grad-CAM
 │   ├── analisis.py                 # análisis de un corte para la interfaz (sin dependencia de Qt)
 │   └── interfaz.py                 # ventana de la interfaz (PySide6 + pyqtgraph)
 ├── data/                  # dataset y CSV generados por los notebooks
@@ -137,6 +141,7 @@ Cada notebook sigue la misma estructura: un subtítulo por sección, celdas con 
 4. **Descarte de cortes** (notebook 04): se excluyen los cortes de los extremos de la cabeza, con fracción de cerebro menor que 0,17 (axial) o 0,13 (sagital). El umbral es el mismo para las dos clases.
 5. **Clasificación** (notebook 05), **sin aprendizaje automático**: un corte es EM si `Area_rel` **o** la entropía superan el **percentil 95 de los controles** de su eje. Con ese percentil se acepta de antemano alrededor de un 5 % de falsos positivos por característica. La regla se evalúa con validación cruzada en 5 particiones, manteniendo juntos los cortes de cada paciente (aproximado en EM).
 6. **Compresión** (notebook 06): JPEG (calidad 95 a 5) y wavelets biortogonales 9/7 (20 % a 0,5 % de los coeficientes) sobre una muestra de 300 cortes. Se mide la calidad de imagen y se repite el pipeline sobre cada versión comprimida.
+7. **Red neuronal convolucional** (notebook 07): CNN propia entrenada desde cero, con cinco bloques convolucionales (dos convoluciones 3×3 con normalización por lote y ReLU, y max pooling 2×2), promedio global, dropout y una salida (probabilidad de EM). Entrada: el corte preprocesado del paso 1 (y, en una variante, también la máscara de lesiones del paso 2). Se entrena con aumento de datos y se evalúa con las mismas 5 particiones por grupo que la regla de umbrales, por corte y por grupo. **Grad-CAM** muestra qué zonas del corte usa la red, y se mide cuánto coinciden con las lesiones segmentadas.
 
 ## Resultados principales
 
