@@ -100,12 +100,15 @@ La interfaz (PySide6 + pyqtgraph) aplica el pipeline completo a **un corte a la 
   - **«Corte marcado: hallazgos compatibles con EM»:** la fracción de cerebro segmentada como lesión (`Area_rel`) o la entropía de la sustancia blanca superan el umbral del eje;
   - **«Sin hallazgos por encima de los umbrales»:** ninguna de las dos lo supera;
   - **«Corte descartado: poco cerebro en el corte»:** el corte es de un extremo de la cabeza y no se analiza (mismo criterio que el notebook 04).
+- **La probabilidad de EM del random forest** (notebook 09, con las características del 04 y las wavelets del 08), con la clase que corresponde con un umbral de 0,5: «compatible con EM» o «compatible con control». No se calcula en los cortes descartados.
 - **Una tabla** con cada medida, su valor, su umbral y si lo supera; además, la cantidad de regiones detectadas, el área de lesión y el área de la región más grande, en píxeles.
 - **PSNR y SSIM** contra la imagen original, si se aplicó compresión.
 
+**Random forest:** la interfaz carga el modelo final de `data/modelos/rf_final.joblib`, que genera la sección 9.6 del notebook 09 (~2 min). Si el archivo no existe, la interfaz funciona igual pero muestra solo la regla de umbrales. Como ese modelo se entrenó con todos los cortes del dataset, sus probabilidades sobre esos mismos cortes son optimistas: el rendimiento esperado es el de la validación cruzada del notebook 09.
+
 **Umbrales:** la barra de estado indica de dónde salen. Si existe `data/caracteristicas_cortes.csv` (generado por el notebook 04), se recalculan a partir de él. Si no, se usan los valores del notebook 05 redondeados a 4 decimales. En los dos casos, el resultado prácticamente no cambia.
 
-> **No es una herramienta diagnóstica.** Por corte, la regla detecta alrededor del 53 % de los cortes de EM y acierta alrededor del 90 % de los controles. Un corte sin hallazgos no descarta EM.
+> **No es una herramienta diagnóstica.** Por corte, la regla detecta alrededor del 53 % de los cortes de EM y acierta alrededor del 90 % de los controles; el random forest, alrededor del 71 % y el 88 %. Un corte sin hallazgos no descarta EM.
 
 ## Estructura del repo
 
@@ -120,7 +123,7 @@ La interfaz (PySide6 + pyqtgraph) aplica el pipeline completo a **un corte a la 
 │   ├── clasificacion_umbrales.py   # grupos de paciente, umbrales, regla de decisión, validación
 │   ├── compresion.py               # JPEG, wavelets, PSNR/SSIM, Dice, pipeline sobre imágenes comprimidas
 │   ├── cnn.py                      # red neuronal convolucional propia, entrenamiento, validación cruzada y Grad-CAM
-│   ├── analisis.py                 # análisis de un corte para la interfaz (sin dependencia de Qt)
+│   ├── analisis.py                 # análisis de un corte para la interfaz: regla de umbrales y random forest (sin Qt)
 │   └── interfaz.py                 # ventana de la interfaz (PySide6 + pyqtgraph)
 ├── data/                  # dataset y CSV generados por los notebooks
 ├── requirements.txt
