@@ -152,7 +152,7 @@ Cada notebook sigue la misma estructura: un subtítulo por sección, celdas con 
    - normalización z-score robusta (mediana e IQR calculados dentro de la máscara);
    - redimensionado a 256 × 256 px preservando la proporción.
 
-   Como alternativa a la mediana se evaluó un filtro **Non-Local Means** (NLM). Se descartó porque, con los parámetros de segmentación del TPI, casi duplicó los falsos positivos en controles (13 % frente a 7 %) y no mejoró la clasificación.
+   Como alternativa a la mediana se evaluó un filtro **Non-Local Means** (NLM). Se descartó porque no mejoró la clasificación.
 2. **Segmentación** (notebook 03): **umbral adaptativo**. Un píxel es candidato a lesión si cumple dos condiciones:
    - supera en 1 unidad de z la media de su entorno (gaussiana con σ = 15 px, calculada dentro de la máscara);
    - tiene z > 1.
