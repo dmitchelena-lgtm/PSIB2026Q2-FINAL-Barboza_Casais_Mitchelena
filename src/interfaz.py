@@ -1,7 +1,8 @@
 """Interfaz gráfica del TPI (Repo de Fran (PyQt/PySide)).
 
 Flujo: cargar un corte -> elegir eje y compresión -> Analizar. Muestra el corte original, la máscara cerebral,
-las lesiones detectadas y el resultado de la regla del notebook 05. La lógica está en `src/analisis.py`.
+las lesiones detectadas, el resultado de la regla del notebook 05 y la probabilidad de EM del random forest del
+notebook 09 (si existe data/modelos/rf_final.joblib). La lógica está en `src/analisis.py`.
 Se ejecuta con `python app.py` desde la raíz del repo.
 OBS: Las carpetas que dicen control se tratan de pacientes sanos y no se debería detectar nada.
 """
@@ -17,7 +18,8 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
                                QTableWidget, QTableWidgetItem, QHeaderView, QMessageBox)
 
 from src.datos import a_gris
-from src.analisis import (analizar_corte, cargar_umbrales, adivinar_eje, METODOS_COMPRESION, NOMBRES)
+from src.analisis import (analizar_corte, cargar_umbrales, cargar_modelo_rf, adivinar_eje, METODOS_COMPRESION,
+                          NOMBRES)
 
 pg.setConfigOptions(imageAxisOrder="row-major", antialias=True)
 
@@ -30,8 +32,10 @@ VEREDICTOS = {
     "sin_hallazgos": ("Sin hallazgos por encima de los umbrales", "#2e7d32"),
     "descartado": ("Corte descartado: poco cerebro en el corte", "#5f6368"),
 }
-AVISO = ("Herramienta de apoyo para el TP, no es un diagnóstico. Por corte, la regla detecta ~53 % de los cortes de "
-         "MS (sensibilidad) y acierta ~90 % de los controles (especificidad). Un corte sin hallazgos no descarta EM.")
+AVISO = ("Herramienta de apoyo para el TP, no es un diagnóstico. Por corte, la regla de umbrales detecta ~53 % de los "
+         "cortes de MS (sensibilidad) y acierta ~90 % de los controles (especificidad); el random forest, ~71 % y ~88 %. "
+         "Un corte sin hallazgos no descarta EM.")
+UMBRAL_RF = 0.5
 
 
 def _gris_rgb(z, mascara):
@@ -67,6 +71,7 @@ class VentanaPrincipal(QMainWindow):
         self.setWindowTitle("TPI Grupo 07 — Detección de lesiones de EM en cortes de RM (FLAIR)")
         self.resize(1280, 780)
         self.umbrales, self.origen_umbrales = cargar_umbrales()
+        self.modelo_rf, self.origen_rf = cargar_modelo_rf()
         self.img = None
         self.ruta = None
 
@@ -75,7 +80,8 @@ class VentanaPrincipal(QMainWindow):
         raiz = QHBoxLayout(central)
         raiz.addWidget(self._crear_controles(), 0)
         raiz.addLayout(self._crear_resultados(), 1)
-        self.statusBar().showMessage(f"Umbrales: {self.origen_umbrales}. Cargá un corte para empezar.")
+        self.statusBar().showMessage(f"Umbrales: {self.origen_umbrales}. Modelo: {self.origen_rf}. "
+                                     "Cargá un corte para empezar.")
 
     # ---------- construcción de la ventana ----------
     def _crear_controles(self):
@@ -154,6 +160,16 @@ class VentanaPrincipal(QMainWindow):
         self.veredicto.setStyleSheet("background: #e0e0e0; color: #202124; border-radius: 6px;")
         v.addWidget(self.veredicto)
 
+        self.veredicto_rf = QLabel("Random forest: sin resultados todavía")
+        fuente_rf = QFont()
+        fuente_rf.setPointSize(12)
+        fuente_rf.setBold(True)
+        self.veredicto_rf.setFont(fuente_rf)
+        self.veredicto_rf.setAlignment(Qt.AlignCenter)
+        self.veredicto_rf.setMinimumHeight(36)
+        self.veredicto_rf.setStyleSheet("background: #e0e0e0; color: #202124; border-radius: 6px;")
+        v.addWidget(self.veredicto_rf)
+
         self.tabla = QTableWidget(0, 4)
         self.tabla.setHorizontalHeaderLabels(["Medida", "Valor", "Umbral", "Resultado"])
         self.tabla.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
@@ -202,7 +218,7 @@ class VentanaPrincipal(QMainWindow):
         QGuiApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             r = analizar_corte(self.img, self.combo_eje.currentText(), self.umbrales,
-                               self.combo_metodo.currentText(), self.spin_nivel.value())
+                               self.combo_metodo.currentText(), self.spin_nivel.value(), self.modelo_rf)
         except Exception as e:
             QMessageBox.critical(self, "Error al analizar", f"{type(e).__name__}: {e}")
             return
@@ -220,6 +236,7 @@ class VentanaPrincipal(QMainWindow):
         texto, color = VEREDICTOS[r["veredicto"]]
         self.veredicto.setText(texto)
         self.veredicto.setStyleSheet(f"background: {color}; color: white; border-radius: 6px;")
+        self._mostrar_rf(r)
         self._llenar_tabla(r)
 
         q = r["calidad"]
@@ -227,6 +244,21 @@ class VentanaPrincipal(QMainWindow):
                                       if q else "Sin compresión previa.")
         self.boton_guardar.setEnabled(True)
         self.statusBar().showMessage(f"Analizado: {self.ruta.name if self.ruta else ''} ({r['eje']})")
+
+    def _mostrar_rf(self, r):
+        """Resultado del random forest: probabilidad de EM y clase con umbral 0,5."""
+        p = r["prob_rf"]
+        if p is None:
+            texto = ("Random forest: no se evalúa (corte descartado)" if r["veredicto"] == "descartado"
+                     else f"Random forest: {self.origen_rf}")
+            self.veredicto_rf.setText(texto)
+            self.veredicto_rf.setStyleSheet("background: #e0e0e0; color: #202124; border-radius: 6px;")
+            return
+        em = p > UMBRAL_RF
+        texto = f"Random forest: probabilidad de EM = {p:.2f} → " + ("compatible con EM" if em else "compatible con control")
+        color = "#b3261e" if em else "#2e7d32"
+        self.veredicto_rf.setText(texto.replace(".", ","))
+        self.veredicto_rf.setStyleSheet(f"background: {color}; color: white; border-radius: 6px;")
 
     def _llenar_tabla(self, r):
         m, descartado = r["medidas"], r["veredicto"] == "descartado"
@@ -241,6 +273,9 @@ class VentanaPrincipal(QMainWindow):
                 res = "Supera el umbral" if c["Supera"] else "No supera"
             valor = "—" if not c["Evaluable"] else f"{c['Valor']:.4f}" if c["Caracteristica"] == "Area_rel" else f"{c['Valor']:.3f}"
             filas.append((NOMBRES[c["Caracteristica"]], valor, f"> {c['Umbral']:.4f}", res))
+        if r["prob_rf"] is not None:
+            filas.append(("Probabilidad de EM (random forest)", f"{r['prob_rf']:.2f}", f"> {UMBRAL_RF:.2f}",
+                          "Supera el umbral" if r["prob_rf"] > UMBRAL_RF else "No supera"))
         filas += [("Regiones detectadas", str(m["N_regiones"]), "", ""),
                   ("Área de lesión (px)", str(m["Area_lesion_px"]), "", ""),
                   ("Región más grande (px)", str(m["Area_max_region_px"]), "", "")]
