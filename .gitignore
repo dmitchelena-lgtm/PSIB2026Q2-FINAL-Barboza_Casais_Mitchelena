@@ -1,4 +1,7 @@
-﻿_pycache__/
+﻿data/cnn_arreglos.npz
+_pycache__/
 .ipynb_checkpoints/
 .venv/
 *.zip
+data/.DS_Store
+.DS_Store
