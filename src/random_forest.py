@@ -10,6 +10,7 @@
 """
 from pathlib import Path
 
+import joblib
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
@@ -21,6 +22,7 @@ from src.clasificacion_umbrales import preparar, auc, metricas
 from src.wavelets import COLUMNAS as COLUMNAS_WAVELET
 
 CARPETA_DATOS = DATA.parent.parent      # data/
+RUTA_MODELO_FINAL = CARPETA_DATOS / "modelos" / "rf_final.joblib"   # modelo que usa la interfaz (python app.py)
 
 # Características del notebook 04. Se dejan afuera Area_cerebro_px, Frac_cerebro y Area_lesion_px: las dos primeras
 # describen el recorte de la imagen y no la enfermedad (el modelo podría usarlas como atajo), y la tercera es
@@ -112,6 +114,36 @@ def correr_o_cargar(datos, nombre, particion, verbose=True):
     hip.to_csv(archivos["hiperparametros"], index=False)
     imp.to_csv(archivos["importancia"])
     return pred, hip, imp
+
+
+def entrenar_final(datos, nombre="TPI+wavelets", grilla=GRILLA, ruta=RUTA_MODELO_FINAL, semilla=SEMILLA):
+    """Modelo final para la interfaz: elige los hiperparámetros con validación cruzada por grupo (5 particiones)
+    sobre todos los cortes, lo reentrena con todos y lo guarda en `ruta` junto con la lista de columnas.
+
+    Su rendimiento esperado es el de la validación cruzada anidada (secciones 9.2 y 9.3), no el AUC de esta
+    búsqueda, que es optimista porque elige la mejor combinación con los mismos datos con que se mide."""
+    cols = CONJUNTOS[nombre]
+    X, y, g = datos[cols].to_numpy(float), datos["y"].to_numpy(), datos["Grupo"].to_numpy()
+    busqueda = GridSearchCV(crear_modelo(semilla), grilla, scoring="roc_auc", cv=GroupKFold(n_splits=5),
+                            n_jobs=1, refit=True).fit(X, y, groups=g)
+    paquete = {"modelo": busqueda.best_estimator_, "columnas": cols, "conjunto": nombre,
+               "hiperparametros": busqueda.best_params_, "n_cortes": len(datos)}
+    Path(ruta).parent.mkdir(parents=True, exist_ok=True)
+    joblib.dump(paquete, ruta, compress=3)
+    return paquete
+
+
+def cargar_final(ruta=RUTA_MODELO_FINAL):
+    """Modelo final guardado por entrenar_final (dict con modelo, columnas, conjunto e hiperparámetros), o None si
+    todavía no se generó."""
+    return joblib.load(ruta) if Path(ruta).exists() else None
+
+
+def probabilidad(paquete, valores):
+    """Probabilidad de EM de un corte, a partir de un dict con sus características (las del notebook 04 y las
+    wavelets del 08). Los NaN se admiten, como en el entrenamiento."""
+    x = np.array([[valores[c] for c in paquete["columnas"]]], dtype=float)
+    return float(paquete["modelo"].predict_proba(x)[0, 1])
 
 
 def resumen(y, prob, umbral=0.5):

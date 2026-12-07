@@ -1,0 +1,6 @@
+Particion,max_depth,max_features,min_samples_leaf,AUC_interno
+0,,sqrt,1,0.8407079496488713
+1,,sqrt,1,0.8378844999354026
+2,,sqrt,1,0.8608507473714505
+3,,sqrt,1,0.8299834165726864
+4,,sqrt,1,0.8468606134309269
