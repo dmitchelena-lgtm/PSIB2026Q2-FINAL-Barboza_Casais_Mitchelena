@@ -108,7 +108,7 @@ La interfaz (PySide6 + pyqtgraph) aplica el pipeline completo a **un corte a la 
 
 **Umbrales:** la barra de estado indica de dónde salen. Si existe `data/caracteristicas_cortes.csv` (generado por el notebook 04), se recalculan a partir de él. Si no, se usan los valores del notebook 05 redondeados a 4 decimales. En los dos casos, el resultado prácticamente no cambia.
 
-> **No es una herramienta diagnóstica.** Por corte, la regla detecta alrededor del 53 % de los cortes de EM y acierta alrededor del 90 % de los controles; el random forest, alrededor del 71 % y el 88 %. Un corte sin hallazgos no descarta EM.
+> **No es una herramienta diagnóstica.** Por corte, la regla detecta alrededor del 58 % de los cortes de EM y acierta alrededor del 90 % de los controles; el random forest, alrededor del 70 % y el 91 %. Un corte sin hallazgos no descarta EM.
 
 ## Estructura del repo
 
@@ -139,7 +139,7 @@ Cada notebook sigue la misma estructura: un subtítulo por sección, celdas con 
    - máscara cerebral: umbral de Otsu, erosión (radio 6), selección de las islas compactas y grandes, relleno de huecos y dilatación;
    - normalización z-score robusta (mediana e IQR calculados dentro de la máscara);
    - redimensionado a 256 × 256 px preservando la proporción.
-2. **Segmentación** (notebook 03): **umbral adaptativo**. Un píxel es candidato a lesión si supera en 1 unidad de z la media de su entorno (gaussiana con σ = 15 px, calculada dentro de la máscara) y además tiene z > 1. Después se aplica una apertura de radio 2 y se descartan las regiones de menos de 50 px. Se eligió frente a *region growing* (demasiado conservador) y a textura + k-means (sobresegmenta).
+2. **Segmentación** (notebook 03): **umbral adaptativo**. Un píxel es candidato a lesión si supera en 1 unidad de z la media de su entorno (gaussiana con σ = 15 px, calculada dentro de la máscara), sin los píxeles de líquido cefalorraquídeo (z < −1), que en FLAIR son muy oscuros y bajaban la media cerca de los ventrículos y los surcos y además tiene z > 1. Después se aplica una apertura de radio 2 y se descartan las regiones de menos de 50 px. Se eligió frente a *region growing* (demasiado conservador) y a textura + k-means (sobresegmenta).
 3. **Características** (notebook 04): fracción de cerebro en el corte, número de regiones, área de lesión absoluta (px) y relativa al cerebro (`Area_rel`), área media y máxima de las regiones, y textura de la región profunda del cerebro sin lesiones (GLCM: contraste, homogeneidad, energía, correlación y entropía).
 4. **Descarte de cortes** (notebook 04): se excluyen los cortes de los extremos de la cabeza, con fracción de cerebro menor que 0,17 (axial) o 0,13 (sagital). El umbral es el mismo para las dos clases.
 5. **Clasificación** (notebook 05), **sin aprendizaje automático**: un corte es EM si `Area_rel` **o** la entropía superan el **percentil 95 de los controles** de su eje. Con ese percentil se acepta de antemano alrededor de un 5 % de falsos positivos por característica. La regla se evalúa con validación cruzada en 5 particiones, manteniendo juntos los cortes de cada paciente (aproximado en EM).
@@ -148,12 +148,12 @@ Cada notebook sigue la misma estructura: un subtítulo por sección, celdas con 
 
 ## Resultados principales
 
-- **EM vs. control:** todas las medidas de la segmentación son mayores en EM. La probabilidad de que un corte de EM tomado al azar supere a uno de control (CLES) es de ≈ 0,79 en axial y ≈ 0,66 en sagital. La sustancia blanca de EM es además más heterogénea: más contraste y entropía (CLES ≈ 0,70).
-- **Falsos positivos:** el método marca alguna región en el 23–29 % de los cortes de control.
-- **Clasificación:** ninguna característica separa bien sola (AUC ≤ 0,79). La regla combinada alcanza una **sensibilidad de 0,53 y una especificidad de 0,90** por corte (exactitud balanceada 0,72), mejor en axial (0,76) que en sagital (0,68). Agregando los cortes de cada paciente (aproximado en EM), detecta el 76 % de los grupos de EM con un 5 % de falsos positivos.
+- **EM vs. control:** todas las medidas de la segmentación son mayores en EM. La probabilidad de que un corte de EM tomado al azar supere a uno de control (CLES) es de ≈ 0,77 en axial y ≈ 0,67 en sagital. La sustancia blanca de EM es además más heterogénea: más contraste y entropía (CLES ≈ 0,69-0,73).
+- **Falsos positivos:** el método marca alguna región en el 6–8 % de los cortes de control (23–29 % antes de excluir el líquido cefalorraquídeo de la media local).
+- **Clasificación:** ninguna característica separa bien sola (AUC ≤ 0,78). La regla combinada alcanza una **sensibilidad de 0,58 y una especificidad de 0,90** por corte (exactitud balanceada 0,74), mejor en axial (0,80) que en sagital (0,70). Agregando los cortes de cada paciente (aproximado en EM), detecta el 79 % de los grupos de EM con un 7 % de falsos positivos.
 - **Compresión:**
   - la segmentación se mantiene estable hasta ≈ 1:24 con JPEG (calidad ≥ 25) y ≈ 1:20 con wavelets;
-  - la clasificación, hasta ≈ 1:17 con JPEG (calidad ≥ 50) y ≈ 1:10 con wavelets;
+  - la clasificación, hasta ≈ 1:24 con JPEG (calidad ≥ 25) y ≈ 1:20 con wavelets;
   - con más compresión, la entropía baja (los artefactos aplanan la textura) y la segmentación genera falsos positivos, lo que hace caer la especificidad. Un SSIM alto no garantiza que se conserven las lesiones chicas.
 
 ## Limitaciones
@@ -161,7 +161,7 @@ Cada notebook sigue la misma estructura: un subtítulo por sección, celdas con 
 - **Sin ground truth de lesiones:** la segmentación se eligió por inspección visual y no se validó contra anotaciones de especialistas. Todas las medidas reflejan lo que marca el método, falsos positivos incluidos.
 - **Sin ID de paciente en EM:** los grupos de la validación cruzada son bloques de archivos consecutivos, una aproximación. Los cortes de un mismo paciente no son independientes, así que los p-valores del análisis estadístico están sobreestimados (pseudorreplicación); los tamaños de efecto son más informativos.
 - **Falsos positivos del método:** bordes de los ventrículos, tejido extracerebral en cortes de base de cráneo y médula en cortes sagitales mediales. Las lesiones yuxtacorticales y las muy chicas pueden no detectarse.
-- **Sensibilidad baja por corte:** casi la mitad de los cortes de EM no se detecta, en parte porque muchos no contienen lesiones visibles.
+- **Sensibilidad baja por corte:** el 42% de los cortes de EM no se detecta, en parte porque muchos no contienen lesiones visibles.
 - **Descarte asimétrico:** se descarta el 30 % y el 24 % de los cortes de control (axial y sagital), contra el 10 % y el 7 % de EM, porque los controles tienen más cortes por paciente.
 - **Posibles diferencias de adquisición** entre EM y control, que el dataset no informa y que podrían reflejarse en las características, sobre todo en la textura.
 - **Dataset chico** (131 sujetos) y ya procesado (PNG recortados y remuestreados, sin espaciado de píxel).

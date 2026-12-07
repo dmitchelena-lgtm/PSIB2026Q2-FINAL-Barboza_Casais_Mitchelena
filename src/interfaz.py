@@ -32,8 +32,8 @@ VEREDICTOS = {
     "sin_hallazgos": ("Sin hallazgos por encima de los umbrales", "#2e7d32"),
     "descartado": ("Corte descartado: poco cerebro en el corte", "#5f6368"),
 }
-AVISO = ("Herramienta de apoyo para el TP, no es un diagnóstico. Por corte, la regla de umbrales detecta ~53 % de los "
-         "cortes de MS (sensibilidad) y acierta ~90 % de los controles (especificidad); el random forest, ~71 % y ~88 %. "
+AVISO = ("Herramienta de apoyo para el TP, no es un diagnóstico. Por corte, la regla de umbrales detecta ~58 % de los "
+         "cortes de MS (sensibilidad) y acierta ~90 % de los controles (especificidad); el random forest, ~70 % y ~91 %. "
          "Un corte sin hallazgos no descarta EM.")
 UMBRAL_RF = 0.5
 
