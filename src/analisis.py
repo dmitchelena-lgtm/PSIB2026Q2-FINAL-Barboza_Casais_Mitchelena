@@ -1,7 +1,7 @@
 """Lógica de la interfaz gráfica: analiza un corte con el pipeline del TP. No depende de Qt.
 
 Une las funciones ya validadas en los notebooks 02 a 09 (preprocesamiento, segmentación, características,
-regla de clasificación por umbrales, compresión, textura por wavelets y random forest) en una sola llamada,
+regla de clasificación por umbrales, compresión, textura por wavelets, CNN y random forest) en una sola llamada,
 `analizar_corte`.
 """
 from pathlib import Path
@@ -23,6 +23,8 @@ UMBRALES_POR_DEFECTO = {
     ("Sagital", "Area_rel"): 0.0110, ("Sagital", "Entropia"): 6.0083,
 }
 CSV_CARACTERISTICAS = DATA.parent.parent / "caracteristicas_cortes.csv"   # data/caracteristicas_cortes.csv
+CARPETA_CNN = DATA.parent.parent / "modelos_cnn"     # data/modelos_cnn/<nombre>/particion_<k>.pt (notebook 07)
+NOMBRE_CNN = "propia_flair"                          # configuración de la CNN que usa la interfaz (solo FLAIR)
 
 METODOS_COMPRESION = ("Ninguna", "JPEG", "Wavelet")
 NOMBRES = {"Area_rel": "Área relativa de lesión", "Entropia": "Entropía (textura)"}
@@ -51,6 +53,41 @@ def cargar_modelo_rf():
     return paquete, f"random forest {paquete['conjunto']} ({len(paquete['columnas'])} características)"
 
 
+def cargar_modelo_cnn(nombre=NOMBRE_CNN, carpeta=CARPETA_CNN):
+    """Devuelve (redes, origen). `redes` es la lista de (red, Config) del notebook 07: una por partición de la
+    validación cruzada, cada una entrenada sin una partición de los cortes. Es None si no se pueden cargar (faltan
+    los pesos de data/modelos_cnn/ o PyTorch no está instalado): en ese caso la interfaz funciona igual, sin la CNN.
+
+    A diferencia del random forest, no hay una red final entrenada con todos los cortes: la interfaz promedia las
+    probabilidades de las 5 redes."""
+    archivos = sorted((Path(carpeta) / nombre).glob("particion_*.pt"))
+    if not archivos:
+        return None, "CNN no disponible: faltan los pesos de data/modelos_cnn/ (se generan en el notebook 07)"
+    try:
+        from src import cnn                          # PyTorch se importa recién acá: la interfaz abre rápido sin él
+        redes = [cnn.cargar_modelo(nombre, int(a.stem.split("_")[1]), carpeta) for a in archivos]
+    except Exception as e:                           # PyTorch ausente, pesos dañados o de otra versión
+        return None, f"no se pudo cargar la CNN ({type(e).__name__})"
+    return redes, f"CNN {nombre} (promedio de {len(redes)} redes)"
+
+
+def probabilidad_cnn(redes, z, seg):
+    """Probabilidad de EM de un corte según la CNN: promedio de las probabilidades de cada red.
+
+    `z` y `seg` son la imagen normalizada y la máscara de lesiones (256 x 256) del corte. Devuelve (promedio,
+    lista con la probabilidad de cada red). La entrada se arma con `cnn.a_tensor`, igual que en el entrenamiento
+    (con z redondeado a float16, como en `cnn.preparar_arreglos`)."""
+    import torch
+    from src.cnn import a_tensor
+    z16 = z.astype(np.float16)
+    probs = []
+    with torch.no_grad():
+        for red, cfg in redes:
+            x = a_tensor(z16, seg, cfg).unsqueeze(0).to(next(red.parameters()).device)
+            probs.append(float(torch.sigmoid(red(x)).item()))
+    return float(np.mean(probs)), probs
+
+
 def adivinar_eje(ruta):
     """Eje probable según el nombre del archivo o de su carpeta: 'Sagital' si contiene 'sag' o el nombre empieza
     con 'S' y un número (como 'S1 (12)'); si no, 'Axial'. Es solo la opción inicial: el usuario puede cambiarla."""
@@ -73,9 +110,10 @@ def _comprimir(img, metodo, nivel):
     return rec, calidad_imagen(img, rec)
 
 
-def analizar_corte(img, eje, umbrales, metodo="Ninguna", nivel=None, modelo_rf=None):
-    """Corre el pipeline completo sobre un corte (imagen 2D uint8), aplica la regla del notebook 05 y, si se pasa
-    `modelo_rf` (de cargar_modelo_rf), el random forest del notebook 09.
+def analizar_corte(img, eje, umbrales, metodo="Ninguna", nivel=None, modelo_rf=None, modelo_cnn=None):
+    """Corre el pipeline completo sobre un corte (imagen 2D uint8), aplica la regla del notebook 05 y, si se pasan,
+    el random forest del notebook 09 (`modelo_rf`, de cargar_modelo_rf) y la CNN del notebook 07 (`modelo_cnn`, de
+    cargar_modelo_cnn).
 
     Pasos: compresión opcional -> preprocesar -> segmentar lesiones -> medidas y textura -> descarte por poco
     cerebro (mismo criterio que el notebook 04) -> regla "Area_rel O Entropía superan el umbral de su eje".
@@ -84,7 +122,8 @@ def analizar_corte(img, eje, umbrales, metodo="Ninguna", nivel=None, modelo_rf=N
     Devuelve un dict con las imágenes (`procesada`, `z`, `mascara`, `segmentacion`), `medidas`, `textura`,
     `calidad` (PSNR y SSIM, o None sin compresión), `umbral_frac`, `criterios` (una fila por característica de
     la regla), `veredicto` ('descartado', 'marcado' o 'sin_hallazgos'), `wavelets` (las 9 energías del notebook
-    08) y `prob_rf` (probabilidad de EM según el random forest; None si no hay modelo o si el corte se descarta).
+    08), `prob_rf` (probabilidad de EM según el random forest) y `prob_cnn` (probabilidad media de EM de las redes
+    de la CNN) con `probs_cnn` (la de cada red). Las tres son None si no hay modelo o si el corte se descarta.
     """
     procesada, calidad = _comprimir(img, metodo, nivel)
     z, mascara = preprocesar_img(procesada)
@@ -109,8 +148,11 @@ def analizar_corte(img, eje, umbrales, metodo="Ninguna", nivel=None, modelo_rf=N
     else:
         veredicto = "sin_hallazgos"
 
-    prob_rf = rf.probabilidad(modelo_rf, valores) if modelo_rf is not None and veredicto != "descartado" else None
+    evaluar = veredicto != "descartado"      # la CNN y el random forest se entrenaron solo con cortes que pasan el descarte
+    prob_rf = rf.probabilidad(modelo_rf, valores) if modelo_rf is not None and evaluar else None
+    prob_cnn, probs_cnn = probabilidad_cnn(modelo_cnn, z, seg) if modelo_cnn is not None and evaluar else (None, None)
 
     return {"eje": eje, "procesada": procesada, "z": z, "mascara": mascara, "segmentacion": seg,
             "medidas": medidas, "textura": textura, "calidad": calidad, "umbral_frac": umbral_frac,
-            "criterios": criterios, "veredicto": veredicto, "wavelets": ondas, "prob_rf": prob_rf}
+            "criterios": criterios, "veredicto": veredicto, "wavelets": ondas, "prob_rf": prob_rf,
+            "prob_cnn": prob_cnn, "probs_cnn": probs_cnn}

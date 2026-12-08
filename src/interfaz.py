@@ -1,8 +1,10 @@
 """Interfaz gráfica del TPI (Repo de Fran (PyQt/PySide)).
 
 Flujo: cargar un corte -> elegir eje y compresión -> Analizar. Muestra el corte original, la máscara cerebral,
-las lesiones detectadas, el resultado de la regla del notebook 05 y la probabilidad de EM del random forest del
-notebook 09 (si existe data/modelos/rf_final.joblib). La lógica está en `src/analisis.py`.
+las lesiones detectadas, el resultado de la regla del notebook 05, la probabilidad de EM del random forest del
+notebook 09 (si existe data/modelos/rf_final.joblib) y la de la CNN del notebook 07 (si existen los pesos de
+data/modelos_cnn/ y PyTorch), con una leyenda que dice si el random forest y la CNN coinciden. La lógica está en
+`src/analisis.py`.
 Se ejecuta con `python app.py` desde la raíz del repo.
 OBS: Las carpetas que dicen control se tratan de pacientes sanos y no se debería detectar nada.
 """
@@ -18,8 +20,8 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
                                QTableWidget, QTableWidgetItem, QHeaderView, QMessageBox)
 
 from src.datos import a_gris
-from src.analisis import (analizar_corte, cargar_umbrales, cargar_modelo_rf, adivinar_eje, METODOS_COMPRESION,
-                          NOMBRES)
+from src.analisis import (analizar_corte, cargar_umbrales, cargar_modelo_rf, cargar_modelo_cnn, adivinar_eje,
+                          METODOS_COMPRESION, NOMBRES)
 
 pg.setConfigOptions(imageAxisOrder="row-major", antialias=True)
 
@@ -28,14 +30,22 @@ COLOR_MASCARA = (0, 220, 255)
 COLOR_LESION = (255, 40, 40)
 
 VEREDICTOS = {
-    "marcado": ("Corte marcado: hallazgos compatibles con EM", "#b3261e"),
-    "sin_hallazgos": ("Sin hallazgos por encima de los umbrales", "#2e7d32"),
-    "descartado": ("Corte descartado: poco cerebro en el corte", "#5f6368"),
+    "marcado": ("Umbrales adaptativos → compatible con EM", "#b3261e"),
+    "sin_hallazgos": ("Umbrales adaptativos → compatible con control", "#2e7d32"),
+    "descartado": ("Umbrales adaptativos: no se evalúa (corte descartado)", "#5f6368"),
 }
 AVISO = ("Herramienta de apoyo para el TP, no es un diagnóstico. Por corte, la regla de umbrales detecta ~58 % de los "
-         "cortes de MS (sensibilidad) y acierta ~90 % de los controles (especificidad); el random forest, ~70 % y ~91 %. "
+         "cortes de MS (sensibilidad) y acierta ~90 % de los controles (especificidad); el random forest, ~70 % y ~91 %; "
+         "la CNN, ~92 % y ~96 %, una cota optimista (posible filtración entre cortes de un mismo paciente). "
          "Un corte sin hallazgos no descarta EM.")
+LEYENDA_METODOS = ("Qué mira cada método. Regla de umbrales: área relativa de lesión y entropía de la textura, contra el "
+                   "percentil 95 de los controles. Random forest: características de lesión, textura (GLCM) y wavelets. "
+                   "CNN: aprende directamente de los píxeles del corte preprocesado (promedio de 5 redes).")
 UMBRAL_RF = 0.5
+UMBRAL_CNN = 0.5
+ESTILO_GRIS = "background: #e0e0e0; color: #202124; border-radius: 6px;"
+COLOR_EM, COLOR_CONTROL = "#b3261e", "#2e7d32"
+COLOR_COINCIDEN, COLOR_NO_COINCIDEN = "#1a5fb4", "#b26a00"
 
 
 def _gris_rgb(z, mascara):
@@ -72,6 +82,7 @@ class VentanaPrincipal(QMainWindow):
         self.resize(1280, 780)
         self.umbrales, self.origen_umbrales = cargar_umbrales()
         self.modelo_rf, self.origen_rf = cargar_modelo_rf()
+        self.modelo_cnn, self.origen_cnn = cargar_modelo_cnn()
         self.img = None
         self.ruta = None
 
@@ -80,7 +91,7 @@ class VentanaPrincipal(QMainWindow):
         raiz = QHBoxLayout(central)
         raiz.addWidget(self._crear_controles(), 0)
         raiz.addLayout(self._crear_resultados(), 1)
-        self.statusBar().showMessage(f"Umbrales: {self.origen_umbrales}. Modelo: {self.origen_rf}. "
+        self.statusBar().showMessage(f"Umbrales: {self.origen_umbrales}. Modelos: {self.origen_rf}; {self.origen_cnn}. "
                                      "Cargá un corte para empezar.")
 
     # ---------- construcción de la ventana ----------
@@ -148,32 +159,36 @@ class VentanaPrincipal(QMainWindow):
             item = pg.ImageItem()
             plot.addItem(item)
             self.items.append(item)
-        v.addWidget(self.grafico, 3)
+        v.addWidget(self.grafico, 2)
 
-        self.veredicto = QLabel("Sin resultados todavía")
-        fuente = QFont()
-        fuente.setPointSize(14)
-        fuente.setBold(True)
-        self.veredicto.setFont(fuente)
-        self.veredicto.setAlignment(Qt.AlignCenter)
-        self.veredicto.setMinimumHeight(44)
-        self.veredicto.setStyleSheet("background: #e0e0e0; color: #202124; border-radius: 6px;")
+        self.veredicto = self._crear_barra_modelo("Umbrales adaptativos: sin resultados todavía")
         v.addWidget(self.veredicto)
 
-        self.veredicto_rf = QLabel("Random forest: sin resultados todavía")
-        fuente_rf = QFont()
-        fuente_rf.setPointSize(12)
-        fuente_rf.setBold(True)
-        self.veredicto_rf.setFont(fuente_rf)
-        self.veredicto_rf.setAlignment(Qt.AlignCenter)
-        self.veredicto_rf.setMinimumHeight(36)
-        self.veredicto_rf.setStyleSheet("background: #e0e0e0; color: #202124; border-radius: 6px;")
+        self.veredicto_rf = self._crear_barra_modelo("Random forest: sin resultados todavía")
         v.addWidget(self.veredicto_rf)
+
+        self.veredicto_cnn = self._crear_barra_modelo("CNN: sin resultados todavía")
+        v.addWidget(self.veredicto_cnn)
+
+        # Leyenda de coincidencia entre el random forest y la CNN: aparece solo si los dos evaluaron el corte
+        self.etiqueta_acuerdo = QLabel("")
+        self.etiqueta_acuerdo.setAlignment(Qt.AlignCenter)
+        self.etiqueta_acuerdo.setWordWrap(True)
+        self.etiqueta_acuerdo.setMinimumHeight(30)
+        self.etiqueta_acuerdo.setStyleSheet("font-weight: bold;")
+        self.etiqueta_acuerdo.setVisible(False)
+        v.addWidget(self.etiqueta_acuerdo)
+
+        leyenda = QLabel(LEYENDA_METODOS)
+        leyenda.setWordWrap(True)
+        leyenda.setStyleSheet("color: #5f6368; font-size: 11px;")
+        v.addWidget(leyenda)
 
         self.tabla = QTableWidget(0, 4)
         self.tabla.setHorizontalHeaderLabels(["Medida", "Valor", "Umbral", "Resultado"])
         self.tabla.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.tabla.verticalHeader().setVisible(False)
+        self.tabla.verticalHeader().setDefaultSectionSize(26)
         self.tabla.setEditTriggers(QTableWidget.NoEditTriggers)
         self.tabla.setSelectionMode(QTableWidget.NoSelection)
         v.addWidget(self.tabla, 2)
@@ -181,6 +196,19 @@ class VentanaPrincipal(QMainWindow):
         self.etiqueta_calidad = QLabel("")
         v.addWidget(self.etiqueta_calidad)
         return v
+
+    @staticmethod
+    def _crear_barra_modelo(texto):
+        """Barra de resultado de un modelo (random forest o CNN), en gris hasta que haya un análisis."""
+        barra = QLabel(texto)
+        fuente = QFont()
+        fuente.setPointSize(12)
+        fuente.setBold(True)
+        barra.setFont(fuente)
+        barra.setAlignment(Qt.AlignCenter)
+        barra.setMinimumHeight(36)
+        barra.setStyleSheet(ESTILO_GRIS)
+        return barra
 
     def _ajustar_nivel(self, metodo):
         """Adapta el control de nivel al método de compresión elegido."""
@@ -218,7 +246,8 @@ class VentanaPrincipal(QMainWindow):
         QGuiApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             r = analizar_corte(self.img, self.combo_eje.currentText(), self.umbrales,
-                               self.combo_metodo.currentText(), self.spin_nivel.value(), self.modelo_rf)
+                               self.combo_metodo.currentText(), self.spin_nivel.value(), self.modelo_rf,
+                               self.modelo_cnn)
         except Exception as e:
             QMessageBox.critical(self, "Error al analizar", f"{type(e).__name__}: {e}")
             return
@@ -235,8 +264,11 @@ class VentanaPrincipal(QMainWindow):
 
         texto, color = VEREDICTOS[r["veredicto"]]
         self.veredicto.setText(texto)
-        self.veredicto.setStyleSheet(f"background: {color}; color: white; border-radius: 6px;")
-        self._mostrar_rf(r)
+        self.veredicto.setStyleSheet(ESTILO_GRIS if r["veredicto"] == "descartado"
+                                     else f"background: {color}; color: white; border-radius: 6px;")        
+        self._mostrar_prob(self.veredicto_rf, "Random forest", r["prob_rf"], UMBRAL_RF, self.origen_rf, r)
+        self._mostrar_prob(self.veredicto_cnn, "CNN", r["prob_cnn"], UMBRAL_CNN, self.origen_cnn, r)
+        self._mostrar_acuerdo(r)
         self._llenar_tabla(r)
 
         q = r["calidad"]
@@ -245,20 +277,38 @@ class VentanaPrincipal(QMainWindow):
         self.boton_guardar.setEnabled(True)
         self.statusBar().showMessage(f"Analizado: {self.ruta.name if self.ruta else ''} ({r['eje']})")
 
-    def _mostrar_rf(self, r):
-        """Resultado del random forest: probabilidad de EM y clase con umbral 0,5."""
-        p = r["prob_rf"]
+    def _mostrar_prob(self, barra, nombre, p, umbral, origen, r):
+        """Resultado de un modelo (random forest o CNN): probabilidad de EM y clase con el umbral dado. Si no hay
+        probabilidad, dice por qué: corte descartado o modelo no disponible (`origen` explica el motivo)."""
         if p is None:
-            texto = ("Random forest: no se evalúa (corte descartado)" if r["veredicto"] == "descartado"
-                     else f"Random forest: {self.origen_rf}")
-            self.veredicto_rf.setText(texto)
-            self.veredicto_rf.setStyleSheet("background: #e0e0e0; color: #202124; border-radius: 6px;")
+            if r["veredicto"] == "descartado":
+                texto = f"{nombre}: no se evalúa (corte descartado)"
+            else:
+                texto = origen[:1].upper() + origen[1:]
+            barra.setText(texto)
+            barra.setStyleSheet(ESTILO_GRIS)
             return
-        em = p > UMBRAL_RF
-        texto = f"Random forest: probabilidad de EM = {p:.2f} → " + ("compatible con EM" if em else "compatible con control")
-        color = "#b3261e" if em else "#2e7d32"
-        self.veredicto_rf.setText(texto.replace(".", ","))
-        self.veredicto_rf.setStyleSheet(f"background: {color}; color: white; border-radius: 6px;")
+        em = p > umbral
+        clase = "compatible con EM" if em else "compatible con control"
+        barra.setText(f"{nombre}: probabilidad de EM = {p:.2f} → {clase}".replace(".", ","))
+        barra.setStyleSheet(f"background: {COLOR_EM if em else COLOR_CONTROL}; color: white; border-radius: 6px;")
+
+    def _mostrar_acuerdo(self, r):
+        """Leyenda de coincidencia entre el random forest y la CNN. Se muestra solo si los dos evaluaron el corte."""
+        if r["prob_rf"] is None or r["prob_cnn"] is None:
+            self.etiqueta_acuerdo.setVisible(False)
+            return
+        clase_rf = "EM" if r["prob_rf"] > UMBRAL_RF else "control"
+        clase_cnn = "EM" if r["prob_cnn"] > UMBRAL_CNN else "control"
+        if clase_rf == clase_cnn:
+            texto = f"Random forest y CNN coinciden: ambos compatibles con {clase_rf}"
+            color = COLOR_COINCIDEN
+        else:
+            texto = f"Random forest y CNN no coinciden: random forest → {clase_rf}, CNN → {clase_cnn}"
+            color = COLOR_NO_COINCIDEN
+        self.etiqueta_acuerdo.setText(texto)
+        self.etiqueta_acuerdo.setStyleSheet(f"font-weight: bold; color: {color};")
+        self.etiqueta_acuerdo.setVisible(True)
 
     def _llenar_tabla(self, r):
         m, descartado = r["medidas"], r["veredicto"] == "descartado"
@@ -276,6 +326,11 @@ class VentanaPrincipal(QMainWindow):
         if r["prob_rf"] is not None:
             filas.append(("Probabilidad de EM (random forest)", f"{r['prob_rf']:.2f}", f"> {UMBRAL_RF:.2f}",
                           "Supera el umbral" if r["prob_rf"] > UMBRAL_RF else "No supera"))
+        if r["prob_cnn"] is not None:
+            redes, p_cnn = r["probs_cnn"], r["prob_cnn"]
+            filas.append((f"Probabilidad de EM (CNN, {len(redes)} redes)",
+                          f"{p_cnn:.2f} ({min(redes):.2f}–{max(redes):.2f})", f"> {UMBRAL_CNN:.2f}",
+                          "Supera el umbral" if p_cnn > UMBRAL_CNN else "No supera"))
         filas += [("Regiones detectadas", str(m["N_regiones"]), "", ""),
                   ("Área de lesión (px)", str(m["Area_lesion_px"]), "", ""),
                   ("Región más grande (px)", str(m["Area_max_region_px"]), "", "")]
