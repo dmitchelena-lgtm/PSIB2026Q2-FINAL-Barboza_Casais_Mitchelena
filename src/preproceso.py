@@ -23,7 +23,7 @@ def nlm(img, h=H_NLM, patch=5, distancia=6):
     """Non-Local Means: reemplaza cada píxel por un promedio de píxeles cuyo entorno (parche de patch x patch)
     se parece al suyo, buscando en una ventana de radio `distancia`. A diferencia de la mediana, que promedia
     vecinos cercanos aunque sean de otro tejido, promedia solo zonas parecidas, así que preserva mejor los bordes
-    de las lesiones. `h` regula cuánto se parecen tienen que ser los parches para pesar en el promedio."""
+    de las lesiones. `h` regula cuánto se tienen que parecer los parches para pesar en el promedio."""
     return denoise_nl_means(img.astype(float), h=h, patch_size=patch, patch_distance=distancia,
                             fast_mode=True, preserve_range=True)
 

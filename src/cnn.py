@@ -1,7 +1,7 @@
 """Clasificación EM vs. control con una red neuronal convolucional propia (notebook 07).
 
 - Entrada: los cortes ya preprocesados por el pipeline clásico (notebook 02: mediana, máscara cerebral, z-score
-  robusto, 256 x 256) y, opcionalmente, la máscara de lesiones del umbral adaptativo (notebook 03). #FALTA MODIFICAR CON NLM
+  robusto, 256 x 256) y, opcionalmente, la máscara de lesiones del umbral adaptativo (notebook 03).
 - Modelo: RedPropia, una CNN diseñada por el grupo y entrenada desde cero (sin pesos preentrenados).
 - Validación: las mismas 5 particiones por grupo de paciente que la regla de umbrales del notebook 05. Dentro de
   cada partición de entrenamiento se separa ~15 % de los grupos para validación interna (elección de la época).
